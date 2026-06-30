@@ -1,26 +1,29 @@
+"""
+modal run app.py --tiny --check
+
+modal run app.py
+"""
 import modal
 
-# ---- image: install torch + your deps ----
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("torch~=2.6")
-    .add_local_dir(".", remote_path="/root/code")   # your train.py lives here
+    .apt_install("git")   
+    .pip_install("torch~=2.6", "einops", "git+https://github.com/annh3/flux2_training.git")
+    .add_local_dir(".", remote_path="/root/code")
 )
 
-app = modal.App("tp-mlp-test", image=image)
+app = modal.App("flux-tp-check", image=image)
 
-
-@app.function(gpu="A100-80GB:2", timeout=60 * 30)
-def launch():
-    # invoke torchrun in-process for SINGLE-NODE multi-GPU (2 GPUs, one node)
-    from torch.distributed.run import parse_args, run
-    run(parse_args([
-        "--standalone",            # single-node: handles rendezvous automatically
-        "--nproc-per-node=2",      # 2 ranks = 2 GPUs
-        "/root/code/train.py",
-    ]))
-
+@app.function(gpu="A10G:2", timeout=60 * 30) 
+# @app.function(gpu="A100-80GB:2", timeout=60 * 30)
+def launch(tiny: bool = False, check: bool = False):
+    import subprocess, os
+    env = {"TINY": "1" if tiny else "0", "CHECK": "1" if check else "0"}
+    subprocess.run(
+        ["torchrun", "--standalone", "--nproc-per-node=2", "/root/code/flux2_klein4b_dtensor.py"],
+        cwd="/root/code", check=True, env={**os.environ, **env},
+    )
 
 @app.local_entrypoint()
-def main():
-    launch.remote()
+def main(tiny: bool = False, check: bool = False):
+    launch.remote(tiny=tiny, check=check)
